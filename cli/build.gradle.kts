@@ -6,6 +6,7 @@ plugins {
 
 application {
     mainClass.set("dev.kotlforge.cli.MainKt")
+    applicationName = "kotlforge"
 }
 
 dependencies {
