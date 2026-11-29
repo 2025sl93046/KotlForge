@@ -1,5 +1,7 @@
 package dev.kotlforge.deploy
 
+import dev.kotlforge.core.DeviceStore
+import dev.kotlforge.core.SavedDevice
 import dev.kotlforge.engine.ProcessRunner
 import dev.kotlforge.engine.DefaultProcessRunner
 import java.io.File
@@ -22,12 +24,30 @@ class DeviceDeployer(
             )
 
         val detector = DeviceDetector(adb, processRunner)
-        val devices = detector.listDevices().filter { it.isOnline }
+        var devices = detector.listDevices().filter { it.isOnline }
+
+        // No device online — try reconnecting to the last saved device automatically
+        if (devices.isEmpty()) {
+            val saved = DeviceStore.latest()
+            if (saved != null) {
+                println("[deploy] No device online — auto-reconnecting to ${saved.ipPort}...")
+                val reconnect = WifiConnector(adb, processRunner).connect(saved.ipPort)
+                if (reconnect.isSuccess) {
+                    devices = detector.listDevices().filter { it.isOnline }
+                } else {
+                    DeviceStore.removeDevice(saved.ipPort)
+                    return DeployResult(
+                        success = false,
+                        message = "Auto-reconnect to ${saved.ipPort} failed. Run: kotlforge deploy --connect <ip:port>"
+                    )
+                }
+            }
+        }
 
         if (devices.isEmpty()) {
             return DeployResult(
                 success = false,
-                message = "No devices connected. Connect a device via USB or pair over WiFi with: kotlforge deploy --pair <ip:port> <code>"
+                message = "No devices connected. Connect a device via USB or pair over WiFi with: kotlforge deploy --pair <ip:port> --code <code>"
             )
         }
 
@@ -65,8 +85,13 @@ class DeviceDeployer(
             ?: return DeployResult(success = false, message = "ADB not found. Set ANDROID_HOME or add adb to PATH.")
 
         return WifiConnector(adb, processRunner).connect(ipPort).fold(
-            onSuccess = { DeployResult(success = true, message = "Connected to $ipPort") },
+            onSuccess = {
+                DeviceStore.addDevice(ipPort)
+                DeployResult(success = true, message = "Connected to $ipPort (saved for auto-reconnect)")
+            },
             onFailure = { DeployResult(success = false, message = it.message ?: "Connection failed") }
         )
     }
+
+    fun listSavedDevices(): List<SavedDevice> = DeviceStore.load()
 }
