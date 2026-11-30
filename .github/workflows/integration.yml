@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+env:
+  KOTLFORGE: ./cli/build/install/kotlforge/bin/kotlforge
+  SAMPLE:    samples/android-app
+
 jobs:
   android-build:
     name: Build sample APK
@@ -40,7 +44,7 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Make sample Gradle wrapper executable
-        run: chmod +x samples/android-app/gradlew
+        run: chmod +x ${{ env.SAMPLE }}/gradlew
 
       - name: Install Android SDK
         uses: android-actions/setup-android@v3
@@ -53,49 +57,131 @@ jobs:
       - name: Install KotlForge CLI
         run: ./gradlew :cli:installDist
 
-      - name: Run KotlForge doctor
-        run: ./cli/build/install/cli/bin/cli doctor --project samples/android-app
-
-      - name: Build sample APK with KotlForge (debug)
-        run: ./cli/build/install/cli/bin/cli build --project samples/android-app --variant debug
-
-      - name: Verify APK exists and is non-empty
+      # ── Doctor ────────────────────────────────────────────────────────────
+      - name: Run KotlForge doctor (JSON)
+        id: doctor
         run: |
-          APK=$(find samples/android-app -name "*.apk" | head -1)
-          if [ -z "$APK" ]; then
-            echo "ERROR: No APK found"
-            exit 1
-          fi
-          SIZE=$(stat -c%s "$APK")
-          if [ "$SIZE" -eq 0 ]; then
-            echo "ERROR: APK is empty: $APK"
-            exit 1
-          fi
-          echo "APK verified: $APK ($SIZE bytes)"
+          ${{ env.KOTLFORGE }} doctor --project ${{ env.SAMPLE }} --format json \
+            | tee /tmp/doctor-report.json
+          STATUS=$(jq -r '.status' /tmp/doctor-report.json)
+          ERRORS=$(jq -r '.errorCount' /tmp/doctor-report.json)
+          WARNS=$(jq -r '.warningCount' /tmp/doctor-report.json)
+          echo "status=$STATUS"   >> "$GITHUB_OUTPUT"
+          echo "errors=$ERRORS"   >> "$GITHUB_OUTPUT"
+          echo "warnings=$WARNS"  >> "$GITHUB_OUTPUT"
 
+      - name: Fail if doctor reports errors
+        if: steps.doctor.outputs.errors != '0'
+        run: |
+          echo "::error::KotlForge doctor found ${{ steps.doctor.outputs.errors }} error(s)"
+          jq -r '.checks[] | select(.level=="ERROR") | "::error:: " + .message + (if .suggestion then " → " + .suggestion else "" end)' \
+            /tmp/doctor-report.json
+          exit 1
+
+      - name: Annotate doctor warnings
+        if: steps.doctor.outputs.warnings != '0'
+        run: |
+          jq -r '.checks[] | select(.level=="WARNING") | "::warning:: " + .message + (if .suggestion then " → " + .suggestion else "" end)' \
+            /tmp/doctor-report.json
+
+      # ── Build ─────────────────────────────────────────────────────────────
+      - name: Build sample APK with KotlForge (JSON output)
+        id: kotlforge_build
+        run: |
+          ${{ env.KOTLFORGE }} build \
+            --project ${{ env.SAMPLE }} \
+            --variant debug \
+            --format json \
+            | tee /tmp/build-stdout.json
+          # kotlforge-report.json is also written to the project root
+          echo "report=${{ env.SAMPLE }}/kotlforge-report.json" >> "$GITHUB_OUTPUT"
+
+      # ── Parse & gate on the report ────────────────────────────────────────
+      - name: Parse kotlforge-report.json
+        id: report
+        run: |
+          REPORT=${{ env.SAMPLE }}/kotlforge-report.json
+          SUCCESS=$(jq -r '.success'        "$REPORT")
+          DURATION=$(jq -r '.durationMillis' "$REPORT")
+          VARIANT=$(jq -r '.variant'         "$REPORT")
+          ARTIFACT=$(jq -r '.artifacts[0].path // "none"' "$REPORT")
+          SIZE=$(jq -r '.artifacts[0].sizeBytes // 0'     "$REPORT")
+          ERRORS=$(jq '[.diagnostics[] | select(.level=="ERROR")] | length'   "$REPORT")
+          WARNS=$(jq  '[.diagnostics[] | select(.level=="WARNING")] | length' "$REPORT")
+
+          echo "success=$SUCCESS"   >> "$GITHUB_OUTPUT"
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
+          echo "variant=$VARIANT"   >> "$GITHUB_OUTPUT"
+          echo "artifact=$ARTIFACT" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE"         >> "$GITHUB_OUTPUT"
+          echo "errors=$ERRORS"     >> "$GITHUB_OUTPUT"
+          echo "warnings=$WARNS"    >> "$GITHUB_OUTPUT"
+
+      - name: Fail if build reported errors
+        if: steps.report.outputs.success != 'true'
+        run: |
+          echo "::error::KotlForge build failed (${{ steps.report.outputs.errors }} error(s))"
+          jq -r '.diagnostics[] | select(.level=="ERROR") | "::error:: " + .message + (if .suggestion then " → " + .suggestion else "" end)' \
+            ${{ env.SAMPLE }}/kotlforge-report.json
+          exit 1
+
+      - name: Annotate build warnings
+        if: steps.report.outputs.warnings != '0'
+        run: |
+          jq -r '.diagnostics[] | select(.level=="WARNING") | "::warning:: " + .message + (if .suggestion then " → " + .suggestion else "" end)' \
+            ${{ env.SAMPLE }}/kotlforge-report.json
+
+      # ── GitHub Step Summary ───────────────────────────────────────────────
+      - name: Write job summary
+        if: always()
+        run: |
+          REPORT=${{ env.SAMPLE }}/kotlforge-report.json
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## KotlForge Build Report
+
+          | Field      | Value |
+          |------------|-------|
+          | Status     | ${{ steps.report.outputs.success == 'true' && '✅ success' || '❌ failed' }} |
+          | Variant    | \`${{ steps.report.outputs.variant }}\` |
+          | Duration   | ${{ steps.report.outputs.duration }} ms |
+          | APK size   | $(echo "${{ steps.report.outputs.size }}" | awk '{printf "%.1f KB", $1/1024}') |
+          | Errors     | ${{ steps.report.outputs.errors }} |
+          | Warnings   | ${{ steps.report.outputs.warnings }} |
+
+          ### Artifact
+          \`${{ steps.report.outputs.artifact }}\`
+
+          ### Diagnostics
+          \`\`\`json
+          $(jq '.diagnostics' "$REPORT" 2>/dev/null || echo '[]')
+          \`\`\`
+          EOF
+
+      # ── Verify log hygiene ────────────────────────────────────────────────
       - name: Verify kotlforge-build.log not written on success
         run: |
-          if [ -f samples/android-app/kotlforge-build.log ]; then
+          if [ -f ${{ env.SAMPLE }}/kotlforge-build.log ]; then
             echo "ERROR: kotlforge-build.log should not be written on successful build"
             exit 1
           fi
 
+      # ── Upload artifacts ──────────────────────────────────────────────────
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: sample-app-debug-apk
-          path: samples/android-app/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.SAMPLE }}/app/build/outputs/apk/debug/*.apk
 
       - name: Upload KotlForge report
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: kotlforge-report
-          path: samples/android-app/kotlforge-report.json
+          path: ${{ env.SAMPLE }}/kotlforge-report.json
 
       - name: Upload KotlForge build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: kotlforge-build-log
-          path: samples/android-app/kotlforge-build.log
+          path: ${{ env.SAMPLE }}/kotlforge-build.log

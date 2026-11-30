@@ -93,5 +93,23 @@ class DeviceDeployer(
         )
     }
 
+    fun forwardPort(hostPort: Int, devicePort: Int, deviceSerial: String?): Boolean {
+        val adb = AdbLocator.locate() ?: return false
+        return AdbForwarder(adb, processRunner).forward(hostPort, devicePort, deviceSerial)
+    }
+
+    fun restartActivity(packageName: String, activityName: String, deviceSerial: String?): Boolean {
+        val adb = AdbLocator.locate() ?: return false
+        val cmd = buildList {
+            add(adb.absolutePath)
+            if (deviceSerial != null) { add("-s"); add(deviceSerial) }
+            add("shell"); add("am"); add("start")
+            add("-n"); add("$packageName/$activityName")
+            add("--activity-clear-top")
+        }
+        val result = processRunner.run(command = cmd, workingDir = adb.parentFile)
+        return result.exitCode == 0
+    }
+
     fun listSavedDevices(): List<SavedDevice> = DeviceStore.load()
 }

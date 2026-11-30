@@ -30,6 +30,7 @@ class WatchCommand : CliktCommand(
         "--lightning",
         help = "Hot-swap bytecode via JVMTI — no app restart, state preserved. Temporarily modifies app/build.gradle.kts (restored on exit). Requires Android 8+."
     ).flag()
+    private val quiet by option("--quiet", "-q", help = "Suppress informational warnings").flag()
 
     override fun run() {
         val projectDir = File(projectPath).canonicalFile
@@ -38,7 +39,13 @@ class WatchCommand : CliktCommand(
         val watchPaths = config.watchPaths
             .map { projectDir.toPath().resolve(it) }
             .filter { it.toFile().exists() }
-            .ifEmpty { listOf(projectDir.toPath()) }
+            .ifEmpty {
+                // Fall back to common Android source roots rather than the whole project dir
+                listOf("app/src", "src")
+                    .map { projectDir.toPath().resolve(it) }
+                    .filter { it.toFile().exists() }
+                    .ifEmpty { listOf(projectDir.toPath()) }
+            }
 
         val ignorePatterns = config.watchIgnorePatterns.map { globToRegex(it) }
 
@@ -50,7 +57,7 @@ class WatchCommand : CliktCommand(
             else -> DeployMode.STANDARD
         }
 
-        if (lightning) {
+        if (lightning && !quiet) {
             echo("[lightning] WARNING: lightning mode temporarily modifies app/build.gradle.kts in your project.")
             echo("[lightning] The original file is backed up and restored on exit (even on crash).")
             echo("[lightning] Only method body changes are hot-swappable — structural changes fall back to full reinstall.")

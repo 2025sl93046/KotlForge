@@ -157,6 +157,11 @@ class WatchEngine(
         duration: Long
     ): WatchCycleResult {
         val swapClient = SwapAgentClient()
+        val port = 7777
+
+        deployer!!.forwardPort(port, port, deviceSerial).also { ok ->
+            if (!ok) println("[lightning] WARNING: adb forward tcp:$port tcp:$port failed — agent may not be reachable")
+        }
 
         if (!swapClient.isAgentReachable()) {
             // Agent not running yet — full install to get agent onto device
@@ -170,7 +175,16 @@ class WatchEngine(
         println("[lightning] Pushing ${dexFiles.size} dex file(s) to SwapAgent...")
         return when (val swapResult = swapClient.pushDex(dexFiles)) {
             is SwapResult.Success -> {
-                println("[lightning] Hot-swap complete — app state preserved")
+                println("[lightning] Hot-swap complete — restarting activity to apply changes")
+                val packageName = readPackageName(projectDir)
+                val launcherActivity = resolveLauncherActivity(packageName, deviceSerial)
+                if (packageName != null && launcherActivity != null) {
+                    deployer.restartActivity(packageName, launcherActivity, deviceSerial)
+                    // KSP incremental caches become corrupt when the activity restart deletes
+                    // generated/ksp dirs mid-cycle; wipe them so the next build starts clean
+                    File(projectDir, "app/build/generated/ksp").deleteRecursively()
+                    File(projectDir, "app/build/kspCaches").deleteRecursively()
+                }
                 WatchCycleResult(cycleNum, changedFiles, buildResult, "lightning-swap", duration)
             }
             is SwapResult.StructuralChange -> {
@@ -191,6 +205,26 @@ class WatchEngine(
                 runInstallDeploy(apkPath, deviceSerial, cycleNum, changedFiles, buildResult, duration, InstallMode.STANDARD)
             }
         }
+    }
+
+    private fun readPackageName(projectDir: File): String? {
+        val manifest = File(projectDir, "app/src/main/AndroidManifest.xml")
+        if (!manifest.exists()) return null
+        val match = Regex("""package\s*=\s*["']([^"']+)["']""").find(manifest.readText())
+        return match?.groupValues?.get(1)
+    }
+
+    private fun resolveLauncherActivity(packageName: String?, deviceSerial: String?): String? {
+        if (packageName == null) return null
+        val adb = dev.kotlforge.deploy.AdbLocator.locate() ?: return null
+        val cmd = buildList {
+            add(adb.absolutePath)
+            if (deviceSerial != null) { add("-s"); add(deviceSerial) }
+            add("shell"); add("pm"); add("dump"); add(packageName)
+        }
+        val result = dev.kotlforge.engine.DefaultProcessRunner().run(command = cmd, workingDir = adb.parentFile)
+        val match = Regex("""cmp=\Q$packageName\E/(\S+)\s""").find(result.stdout)
+        return match?.groupValues?.get(1)
     }
 
     private fun stopGradleDaemon(projectDir: File) {

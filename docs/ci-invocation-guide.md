@@ -11,7 +11,7 @@ All CI environments require:
 - **Android SDK** — set `ANDROID_HOME`
 - **KotlForge installed** — build from source with `./gradlew :cli:installDist`
 
-The CLI binary after install is at: `cli/build/install/cli/bin/cli`
+The CLI binary after install is at: `cli/build/install/kotlforge/bin/kotlforge`
 
 ---
 
@@ -35,13 +35,13 @@ pipeline {
 
         stage('Check Toolchain') {
             steps {
-                sh './cli/build/install/cli/bin/cli doctor --project .'
+                sh './cli/build/install/kotlforge/bin/kotlforge doctor --project .'
             }
         }
 
         stage('Build APK') {
             steps {
-                sh './cli/build/install/cli/bin/cli build --project . --variant debug'
+                sh './cli/build/install/kotlforge/bin/kotlforge build --project . --variant debug'
             }
         }
 
@@ -83,12 +83,12 @@ install-kotlforge:
 doctor:
   stage: verify
   script:
-    - ./cli/build/install/cli/bin/cli doctor --project .
+    - ./cli/build/install/kotlforge/bin/kotlforge doctor --project .
 
 build-apk:
   stage: verify
   script:
-    - ./cli/build/install/cli/bin/cli build --project . --variant debug
+    - ./cli/build/install/kotlforge/bin/kotlforge build --project . --variant debug
   artifacts:
     paths:
       - kotlforge-report.json
@@ -109,12 +109,12 @@ Add the following **Script** steps to your Bitrise workflow:
 
 **Step 2 — Check toolchain:**
 ```bash
-./cli/build/install/cli/bin/cli doctor --project .
+./cli/build/install/kotlforge/bin/kotlforge doctor --project .
 ```
 
 **Step 3 — Build APK:**
 ```bash
-./cli/build/install/cli/bin/cli build \
+./cli/build/install/kotlforge/bin/kotlforge build \
   --project $BITRISE_SOURCE_DIR \
   --variant debug \
   --format json

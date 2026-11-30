@@ -83,7 +83,7 @@ Then point it at any existing Android project (do **not** modify the target proj
 ```bash
 JAVA_HOME=$(/usr/libexec/java_home -v 17) \
 ANDROID_HOME=/opt/homebrew/share/android-commandlinetools \
-./cli/build/install/cli/bin/cli build --project /path/to/android-project
+./cli/build/install/kotlforge/bin/kotlforge build --project /path/to/android-project
 ```
 
 > KotlForge is non-invasive — it never writes files into the target project.
@@ -96,7 +96,7 @@ git clone https://github.com/android/sunflower /tmp/sunflower
 
 JAVA_HOME=$(/usr/libexec/java_home -v 17) \
 ANDROID_HOME=/opt/homebrew/share/android-commandlinetools \
-./cli/build/install/cli/bin/cli build --project /tmp/sunflower
+./cli/build/install/kotlforge/bin/kotlforge build --project /tmp/sunflower
 ```
 
 Expected output:

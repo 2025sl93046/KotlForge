@@ -11,9 +11,11 @@ class DefaultProcessRunner : ProcessRunner {
     ): ProcessResult {
         val start = System.currentTimeMillis()
 
-        val process = ProcessBuilder(command)
-            .directory(workingDir)
-            .start()
+        val pb = ProcessBuilder(command).directory(workingDir)
+        val env = pb.environment()
+        resolveJavaHome()?.let { env["JAVA_HOME"] = it }
+        System.getenv("ANDROID_HOME")?.let { env["ANDROID_HOME"] = it }
+        val process = pb.start()
 
         val stdoutBuffer = StringBuilder()
         val stderrBuffer = StringBuilder()
@@ -57,5 +59,26 @@ class DefaultProcessRunner : ProcessRunner {
             stderr = stderrBuffer.toString(),
             durationMillis = duration
         )
+    }
+
+    private fun resolveJavaHome(): String? {
+        val fromEnv = System.getenv("JAVA_HOME")
+        if (!fromEnv.isNullOrBlank() && File(fromEnv, "bin/java").exists()) return fromEnv
+
+        // env JAVA_HOME is missing or points to a deleted JDK — discover via java_home utility (macOS)
+        if (!System.getProperty("os.name").lowercase().contains("win")) {
+            try {
+                val result = ProcessBuilder("/usr/libexec/java_home")
+                    .redirectErrorStream(true)
+                    .start()
+                val path = result.inputStream.bufferedReader().readText().trim()
+                result.waitFor()
+                if (path.isNotBlank() && File(path, "bin/java").exists()) return path
+            } catch (_: Exception) {}
+        }
+
+        // Last resort: derive from the currently running JVM
+        val javaExecutable = ProcessHandle.current().info().command().orElse(null) ?: return null
+        return File(javaExecutable).parentFile?.parentFile?.absolutePath
     }
 }
